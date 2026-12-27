@@ -1,4 +1,72 @@
-# Superliga do Fabião — Cartola FC
+# Superliga do Fabião — Catimba
+
+## 🎉 Novidade da versão 52 — o painel agora roda no CATIMBA (sem Globo!)
+
+A fonte de dados trocou da API do Cartola (Globo) para o **Catimba** (catimbascores.com.br).
+O login da Globo (OIDC, janela, captcha, extensão) foi REMOVIDO — não é mais preciso
+conta de terceiros para nada: **tudo que o painel mostra vem de endpoints PÚBLICOS do
+CDN do Catimba** (`dados.catimba.com.br`).
+
+- **O painel não mudou**: o server.js traduz o Catimba para o mesmo formato que o painel
+  já lia (o index.html só ganhou os 16 times de fábrica, a janela de rodadas da liga e textos).
+- **Portão de acesso** continua o mesmo: e-mail e senha pela API projeto-qa (`POST /api/qa/login`)
+  — e agora o login ACEITO também cria a sessão no servidor (correção da v51: antes a sessão
+  não era criada e `/api/cartola/*` ficava bloqueado para quem entrou pelo portão).
+- **O que alimenta cada parte** (tudo público, com cache no servidor):
+  - `campeonatos.json` → rodada e mercado do campeonato (`/mercado/status` do painel);
+  - `retrato/{camp}.json` → qual rodada está consolidada e a base ao vivo (`r/{camp}/{carimbo}/`);
+  - `ranking/{camp}/rodada-{n}/times/{3 primeiros hex do ID}.json` → pontos por rodada de cada
+    time (`/time/id/{id}/{rodada}`); o arquivo traz **todas as ligas** do time — o servidor pega
+    a da Superliga;
+  - `ranking/{camp}/{liga}.json` → os 16 times com nome/escudo/posição (`/auth/ligas` e `/auth/liga`);
+  - `ranking/{camp}/{liga}/confrontos.json` → chaveamento do mata-mata com vencedores
+    (`chaves_mata_mata`): a aba **⚔️ Mata-mata** mostra a fase e em que rodada o seu time caiu.
+- **IDs numéricos**: o Catimba usa UUID; o servidor deriva um ID numérico estável (12 primeiros
+  hex do UUID) porque o painel trabalha com IDs numéricos. Os 16 times já vêm pré-carregados no
+  `INITIAL_TEAMS` do index.html.
+- **Configuração** (variáveis de ambiente, com os defaults da Superliga):
+  `CATIMBA_CAMP` (Serie A), `CATIMBA_LIGA` (TESTE MATA-MATA JP0211),
+  `CATIMBA_MEU_TIME` (Super fabiao parciais fc), `CATIMBA_LIGA_NOME`, `CATIMBA_LIGA_FORMATO`
+  (MATA_MATA ou CLASSICA), `CATIMBA_LIGA_RODADA_INI` (default: menor rodada dos confrontos),
+  `CATIMBA_LIGA_RODADA_FIM`, `QA_API_BASE`.
+- **Bônus**: `GET /api/catimba/{arquivo}` passa qualquer JSON público do CDN adiante
+  (allowlist — mercado, pontos, jogos, desempenho, ranking, retrato), para usar no Postman
+  ou em outro painel sem bater direto no CDN.
+- **Ao vivo**: quando o retrato do Catimba está `AO_VIVO`, o `/mercado/status` devolve
+  `status_mercado: 4` e os pontos da rodada em andamento entram como PARCIAL na soma (mesma
+  regra que o painel já tinha para o Cartola).
+- **Pontos de atenção**:
+  - Times antigos salvos no navegador (IDs do Cartola) não existem mais no Catimba — remova e
+    importe de novo pelo nome (o Exportar da Eliminatória/Mensal devolve o novo formato).
+  - A aba “Pontos corridos” fica vazia (o formato não existe no Catimba); a Superliga aparece
+    na aba **Mata-mata**, que é o formato real da liga.
+  - Eliminatória e Mensal continuam funcionando: importe os times pelo NOME (busca na liga) ou
+    pelo ID numérico novo (o placeholder do campo já traz exemplos).
+
+## Novidade da versão 51 — cadastro e login pela API projeto-qa
+
+O portão de acesso agora usa as ROTAS OFICIAIS da sua API (fabiojcb.atwebpages.com),
+em vez do arquivo “passwords” do servidor:
+
+- **Login → POST /login** com **e-mail** e senha (o campo “Nome” virou “E-mail”). A API
+  devolve `{id, nome, email, nivel}`: **nível 1/2 entra**; **nível 3** continua
+  bloqueado com a orientação do whatsapp.
+- **Cadastro → POST /users** com nome, **e-mail** (vira `LOGINUSUARIO`), senha e
+  confirmação. A conta nasce **nível 3 — aguardando liberação** (a mesma regra de
+  antes, agora gravada na API). A senha tem **até 8 caracteres** (limite do
+  VARCHAR(8) da tabela usuario) e o campo já limita a digitação.
+- **Liberar um usuário** = `PUT {API}/users/{id}` mudando `NIVELUSUARIO` para `1` ou
+  `2` (o Fabio faz isso direto no banco ou pelo Postman; depois é só entrar).
+- **Por que pelo servidor:** o painel publicado em HTTPS (Render) não pode chamar a
+  API direto do navegador — o host gratuito dela só responde por HTTP (o HTTPS entrega
+  certificado de outro domínio) e HTTPS→HTTP é “mixed content”, bloqueado. Então o
+  server.js encaminha `POST /api/qa/login` e `POST /api/qa/users` para a API
+  (configurável pela variável `QA_API_BASE`). Servindo o index.html sem o server.js,
+  defina `window.QA_API_BASE = "http://fabiojcb.atwebpages.com/projeto-qa/api/v1"`
+  (o CORS da API já está liberado e o preflight responde 204).
+- `/auth/local/*` continua no servidor para os testes antigos; o portão não usa mais.
+- Testes: bateria nova `test_v51_api_acesso.mjs` (27 verificações — contrato do corpo,
+  bloqueio do nível 3, 401, API fora do ar) e a suíte segue **14/14** (`npm test`).
 
 ## Ajustes da versão 50 (com base no relatório de testes de segurança)
 
