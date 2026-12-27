@@ -1076,6 +1076,34 @@ async function proxyCartola(apiPath, res, session) {
   attempt();
 }
 
+/* ===== v51 — PROXY DA API projeto-qa (cadastro/login do portão de acesso) =====
+   O painel em https (nuvem) não pode chamar a API do projeto direto do navegador:
+   o plano gratuito do host dela só responde por http (o https entrega certificado
+   de outro domínio) e um site https não faz requisição http (mixed content).
+   Então o portão chama /api/qa/... neste servidor, que fala com a API de
+   servidor para servidor. A base é configurável pela variável QA_API_BASE. */
+const QA_API_BASE = (process.env.QA_API_BASE || "http://fabiojcb.atwebpages.com/projeto-qa/api/v1").replace(/\/+$/, "");
+
+// Encaminha POST /api/qa/{rota} para {QA_API_BASE}/{rota} e devolve o status e
+// o JSON da API como estão — o painel decide o que fazer (nível 1/2 entra, 3 bloqueia).
+async function proxyQa(req, res, rota) {
+  let body;
+  try { body = await readJson(req); } catch { return sendJson(res, 400, { error: "Requisição inválida (corpo JSON esperado)." }); }
+  try {
+    const r = await fetch(QA_API_BASE + rota, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(25000)
+    });
+    const texto = await safeText(r);
+    let obj; try { obj = JSON.parse(texto); } catch { obj = { error: "Resposta inesperada da API (HTTP " + r.status + ")." }; }
+    return sendJson(res, r.status, obj);
+  } catch {
+    return sendJson(res, 502, { error: "Não consegui falar com a API do projeto agora. Tente de novo em instantes." });
+  }
+}
+
 const server = http.createServer((req, res) => {
   const parsed = new URL(req.url, `http://${req.headers.host}`);
 
@@ -1100,6 +1128,18 @@ const server = http.createServer((req, res) => {
         nome: s && s.nome, nivel: s && s.nivel, venceEm: s ? s.expires : null });
     }
     if (parsed.pathname === "/auth/logout" && req.method === "POST") return handleLogout(req, res);
+    return sendJson(res, 404, { error: "Rota não encontrada." });
+  }
+
+  // v51 — PROXY da API projeto-qa: é por aqui que o portão (login/cadastro do painel)
+  // fala com a API. Sem sessão exigida: são as rotas de PRÉ-login (o acesso em si é
+  // decidido pela API — nível 1/2 entra, 3 fica aguardando liberação).
+  if (parsed.pathname.startsWith("/api/qa/")) {
+    if (req.method === "POST") {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: "Origem não permitida." });
+      if (parsed.pathname === "/api/qa/login") return proxyQa(req, res, "/login");
+      if (parsed.pathname === "/api/qa/users") return proxyQa(req, res, "/users");
+    }
     return sendJson(res, 404, { error: "Rota não encontrada." });
   }
 

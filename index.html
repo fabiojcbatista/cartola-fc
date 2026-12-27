@@ -744,17 +744,21 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
      servidor). Não tem senha? O link Cadastrar abre o formulário (nome completo, celular, senha
      e confirmação) e grava como nível 3 — aguardando liberação. Nível 3 não entra: vê a
      orientação para falar com o Fabio Batista no whatsapp. v42: a página entra com LOGIN
-     AUTOMÁTICO — o portão fica acionável por window.SFAcesso.mostrarTelaLogin(). -->
+     AUTOMÁTICO — o portão fica acionável por window.SFAcesso.mostrarTelaLogin().
+     v51 — AUTENTICAÇÃO PELA API projeto-qa: login e cadastro agora usam as rotas oficiais
+     (POST /login e POST /users) da API em fabiojcb.atwebpages.com — o campo de entrada é o
+     E-MAIL (vira LOGINUSUARIO). Cadastro grava nível 3 (aguardando liberação), a senha tem
+     no máximo 8 caracteres e a liberação continua mudando o nível para 1/2 na API. -->
 <div class="acesso-overlay hidden" id="acessoOverlay" role="dialog" aria-modal="true" aria-label="Acesso ao painel">
   <div class="acesso-card">
     <div class="acesso-logo" aria-hidden="true">🏆</div>
     <h1>Superliga do Fabião</h1>
-    <p class="acesso-sub">Acesso restrito — entre com nome e senha</p>
+    <p class="acesso-sub">Acesso restrito — entre com e-mail e senha</p>
     <form id="formAcessoLogin" class="acesso-form" autocomplete="off">
-      <label for="acNome">Nome</label>
-      <input id="acNome" type="text" placeholder="Seu nome">
+      <label for="acNome">E-mail</label>
+      <input id="acNome" type="email" placeholder="seu@email.com" autocomplete="username">
       <label for="acSenha">Senha</label>
-      <input id="acSenha" type="password" placeholder="Sua senha">
+      <input id="acSenha" type="password" placeholder="Sua senha" autocomplete="current-password">
       <button type="submit" class="acesso-btn" id="acBtnEntrar">Entrar</button>
       <div class="acesso-msg" id="acessoMsg"></div>
       <p class="acesso-cadastro">Não tem acesso? <a href="#cadastrar" id="acIrCadastro">Cadastrar</a></p>
@@ -762,10 +766,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
     <form id="formAcessoCadastro" class="acesso-form hidden" autocomplete="off">
       <label for="acCadNome">Nome completo</label>
       <input id="acCadNome" type="text" placeholder="Seu nome completo">
-      <label for="acCadCel">Celular</label>
-      <input id="acCadCel" type="tel" placeholder="(51) 99999-9999">
-      <label for="acCadSenha">Senha</label>
-      <input id="acCadSenha" type="password" placeholder="Crie uma senha">
+      <label for="acCadCel">E-mail</label>
+      <input id="acCadCel" type="email" placeholder="seu@email.com">
+      <label for="acCadSenha">Senha (até 8 caracteres)</label>
+      <input id="acCadSenha" type="password" placeholder="Crie uma senha" maxlength="8">
       <label for="acCadConf">Confirmação de senha</label>
       <input id="acCadConf" type="password" placeholder="Repita a senha">
       <button type="submit" class="acesso-btn" id="acBtnSalvar">Salvar cadastro</button>
@@ -3311,11 +3315,41 @@ render();renderAuth();
      acionável por window.SFAcesso.
    · Nível 3 (cadastro aguardando liberação): NÃO entra — mostra a orientação do whatsapp.
    · Cadastrar: nome completo, celular, senha e confirmação → grava como nível 3. Nome já
-     existente? Recusa e pede a escrita do nome completo. “Sair” volta para este portão. */
+     existente? Recusa e pede a escrita do nome completo. “Sair” volta para este portão.
+   v51 — AUTENTICAÇÃO PELA API projeto-qa: o portão troca o arquivo “passwords” do server.js
+   pelas ROTAS OFICIAIS da API (CORS já liberado no .htaccess dela):
+   · LOGIN     → POST {QA_API_BASE}/login   {email, senha} → 200 {id, nome, email, nivel}.
+   · CADASTRO  → POST {QA_API_BASE}/users    {NOMEUSUARIO, LOGINUSUARIO(e-mail),
+                  SENHAUSUARIO, NIVELUSUARIO:"3"} → 201. O e-mail vira o LOGINUSUARIO.
+   · Nível 1/2 entra; 3 continua BLOQUEADO (whatsapp) — a liberação agora é feita na API
+     (PUT /users/{id} mudando NIVELUSUARIO para 1 ou 2).
+   · A senha é limitada a 8 caracteres (VARCHAR(8) da tabela usuario).
+   · A BASE padrão é o proxy /api/qa do server.js: o painel em https (nuvem) não pode
+     chamar a API direto (http = mixed content; o https do host dela entrega certificado
+     de outro domínio) — o servidor fala com a API por baixo, de servidor para servidor.
+     Servindo o index.html SEM o server.js, aponte window.QA_API_BASE para
+     http://fabiojcb.atwebpages.com/projeto-qa/api/v1 direto (CORS liberado no .htaccess). */
 const MSG_BLOQUEIO_ACESSO="Usuário não permitido, fala com Fabio Batista whatsapp: (51) 99462 2192";
 const WHATS_FABIO="https://wa.me/5551994622192";
+const QA_API_BASE=(window.QA_API_BASE||"/api/qa").replace(/\/+$/,"");
+/* v51 — cliente mínimo da API projeto-qa: POST em JSON, erro legível (message) e
+   e.status/e.data para quem precisar tratar caso a caso. */
+async function qaPost(path,body){
+  let r;
+  try{
+    r=await fetch(QA_API_BASE+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+  }catch(e){
+    throw new Error("Não consegui falar com a API de acesso ("+QA_API_BASE+"). Verifique sua conexão ou se a API está no ar.");
+  }
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok){
+    const erro=new Error((data&&data.error)||("Erro "+r.status+" da API"));
+    erro.status=r.status;erro.data=data;throw erro;
+  }
+  return data;
+}
 /* v41 — o acesso NÃO fica gravado: vale apenas nesta abertura da página. Recarregar, fechar
-   e abrir de novo — todos os casos voltam a pedir nome e senha. Nada vai para o localStorage;
+   e abrir de novo — todos os casos voltam a pedir e-mail e senha. Nada vai para o localStorage;
    só um preset de AUTOMAÇÃO/PRÉVIA (window.__SF_ACESSO_PRESET, usado pelos testes e pelos
    screenshots) entra sem digitar — em uso real a variável não existe. */
 let acessoMemoria=null;
@@ -3340,24 +3374,29 @@ $("acIrCadastro").addEventListener("click",e=>{if(e&&e.preventDefault)e.preventD
 $("acIrLogin").addEventListener("click",e=>{if(e&&e.preventDefault)e.preventDefault();portaoMsg("acessoMsg","");mostrarPortao("login")});
 $("formAcessoLogin").addEventListener("submit",async e=>{
   if(e&&e.preventDefault)e.preventDefault();
-  const campoNome=$("acNome"),campoSenha=$("acSenha"),btn=$("acBtnEntrar");
+  const campoEmail=$("acNome"),campoSenha=$("acSenha"),btn=$("acBtnEntrar");
   portaoCampoErro("acNome",false);portaoCampoErro("acSenha",false);
-  const n=campoNome?String(campoNome.value||"").trim():"",s=campoSenha?String(campoSenha.value||""):"";
-  if(!n||!s){portaoMsg("acessoMsg","Preencha nome e senha para entrar.","erro");if(!n)portaoCampoErro("acNome",true);if(!s)portaoCampoErro("acSenha",true);return}
+  const em=campoEmail?String(campoEmail.value||"").trim():"",s=campoSenha?String(campoSenha.value||""):"";
+  if(!em||!s){portaoMsg("acessoMsg","Preencha e-mail e senha para entrar.","erro");if(!em)portaoCampoErro("acNome",true);if(!s)portaoCampoErro("acSenha",true);return}
   if(btn)btn.disabled=true;
   portaoMsg("acessoMsg","Conferindo acesso…","ok");
   try{
-    const data=await authPost("/auth/local/login",{nome:n,senha:s});
-    if(data&&data.permitido){
-      salvarAcesso(data.nivel||1,data.nome||n);
+    // v51 — login pela rota oficial da API: POST /login {email, senha} → {data:{id,nome,email,nivel}}
+    // (a API empacota o usuário em .data — desempacota aqui)
+    const resp=await qaPost("/login",{email:em,senha:s});
+    const u=(resp&&resp.data&&typeof resp.data==="object")?resp.data:resp;
+    const nivel=Number(u&&u.nivel)||0;
+    if(nivel===1||nivel===2){
+      salvarAcesso(nivel,(u&&u.nome)||em);
       esconderPortao();
-      setStatus("Acesso liberado. Bem-vindo, "+(data.nome||n)+"!","ok");
+      setStatus("Acesso liberado. Bem-vindo, "+((u&&u.nome)||em)+"!","ok");
       await iniciarPainel(); // v40: o painel só carrega com o acesso concedido
     }else{
-      portaoMsg("acessoMsg",escapeHtml((data&&data.error)||MSG_BLOQUEIO_ACESSO)+' <a href="'+WHATS_FABIO+'" target="_blank" rel="noopener">abrir whatsapp</a>',(data&&data.bloqueado)?"bloqueio":"erro",true);
+      portaoMsg("acessoMsg",escapeHtml(MSG_BLOQUEIO_ACESSO)+' <a href="'+WHATS_FABIO+'" target="_blank" rel="noopener">abrir whatsapp</a>',"bloqueio",true);
     }
   }catch(err){
-    portaoMsg("acessoMsg",escapeHtml((err&&err.message)||"Não consegui conferir o acesso no servidor. Ele está rodando?"),"erro");
+    const msg=(err&&err.status===401)?"E-mail ou senha incorretos. Confira e tente de novo.":((err&&err.message)||"Não consegui conferir o acesso agora.");
+    portaoMsg("acessoMsg",escapeHtml(msg),"erro");
   }finally{if(btn)btn.disabled=false}
 });
 $("formAcessoCadastro").addEventListener("submit",async e=>{
@@ -3365,26 +3404,28 @@ $("formAcessoCadastro").addEventListener("submit",async e=>{
   const campoNome=$("acCadNome"),btn=$("acBtnSalvar");
   ["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach(x=>portaoCampoErro(x,false));
   const v=x=>$(x)?String($(x).value||"").trim():"";
-  const n=v("acCadNome"),c=v("acCadCel"),s=v("acCadSenha"),cf=v("acCadConf");
-  if(!n||!c||!s||!cf){portaoMsg("acessoMsgCad","Preencha todos os campos: nome completo, celular, senha e confirmação de senha.","erro");["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach(x=>{if(!v(x))portaoCampoErro(x,true)});return}
+  const n=v("acCadNome"),em=v("acCadCel"),s=v("acCadSenha"),cf=v("acCadConf");
+  if(!n||!em||!s||!cf){portaoMsg("acessoMsgCad","Preencha todos os campos: nome completo, e-mail, senha e confirmação de senha.","erro");["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach(x=>{if(!v(x))portaoCampoErro(x,true)});return}
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){portaoMsg("acessoMsgCad","E-mail em formato inválido — confira o endereço (ex.: nome@dominio.com).","erro");portaoCampoErro("acCadCel",true);return}
   if(s!==cf){portaoMsg("acessoMsgCad","As senhas não conferem — a confirmação é diferente da senha.","erro");portaoCampoErro("acCadConf",true);return}
+  if(s.length>8){portaoMsg("acessoMsgCad","A senha deve ter no máximo 8 caracteres (limite do cadastro).","erro");portaoCampoErro("acCadSenha",true);return}
   if(btn)btn.disabled=true;
   portaoMsg("acessoMsgCad","Salvando cadastro…","ok");
   try{
-    const data=await authPost("/auth/local/cadastro",{nome:n,celular:c,senha:s,confirmar:cf});
+    // v51 — cadastro pela rota oficial da API: POST /users. O e-mail vira LOGINUSUARIO e
+    // a conta nasce nível 3 (aguardando liberação — a mesma regra do portão anterior).
+    await qaPost("/users",{NOMEUSUARIO:n,LOGINUSUARIO:em,SENHAUSUARIO:s,NIVELUSUARIO:"3"});
     $("formAcessoCadastro").classList.add("hidden");
     $("formAcessoLogin").classList.remove("hidden");
     ["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach(x=>{const el=$(x);if(el)el.value=""});
-    const nomeLogin=$("acNome");if(nomeLogin)nomeLogin.value=n; // já preenchido para tentar entrar
-    portaoMsg("acessoMsg",(data&&data.aviso)||"Cadastro salvo!","ok");
+    const emailLogin=$("acNome");if(emailLogin)emailLogin.value=em; // já preenchido para tentar entrar
+    portaoMsg("acessoMsg","Cadastro salvo! Aguardando liberação — quando o Fabio ativar seu acesso (nível 1/2 na API), entre com e-mail e senha.","ok");
   }catch(err){
-    const d=(err&&err.data)||{};
-    if(d.pedirNomeCompleto){
-      portaoMsg("acessoMsgCad",escapeHtml((d.error||err.message))+" Escreva o nome completo, com nome e sobrenome (ex.: Fabio Batista Junior).","erro");
-      portaoCampoErro("acCadNome",true);if(campoNome&&campoNome.focus)campoNome.focus();
-    }else{
-      portaoMsg("acessoMsgCad",escapeHtml((err&&err.message)||"Não consegui salvar o cadastro. O servidor está rodando?"),"erro");
-    }
+    const msg=(err&&err.message)||"Não consegui salvar o cadastro.";
+    portaoMsg("acessoMsgCad",escapeHtml(msg),"erro");
+    if(/nome/i.test(msg)){portaoCampoErro("acCadNome",true);if(campoNome&&campoNome.focus)campoNome.focus()}
+    else if(/email/i.test(msg))portaoCampoErro("acCadCel",true);
+    else if(/senha/i.test(msg))portaoCampoErro("acCadSenha",true);
   }finally{if(btn)btn.disabled=false}
 });
 (async()=>{
@@ -3436,22 +3477,28 @@ window.SFAcesso={
   autoLogin:bootAcesso,
   mostrarTelaLogin:()=>mostrarPortao("login"),
   mostrarTelaCadastro:()=>mostrarPortao("cadastro"),
-  entrarAcesso:async(usuario,senha)=>{
+  entrarAcesso:async(email,senha)=>{
     mostrarPortao("login");portaoMsg("acessoMsg","Conferindo acesso…","ok");
     try{
-      const data=await authPost("/auth/local/login",{nome:String(usuario||"").trim(),senha:String(senha||"")});
-      if(data&&data.permitido){
-        salvarAcesso(data.nivel||1,data.nome||usuario);esconderPortao();
-        setStatus("Acesso liberado. Bem-vindo, "+(data.nome||usuario)+"!","ok");
+      // v51 — mesma rota do formulário: POST /login {email, senha} → {data:{...}}
+      const resp=await qaPost("/login",{email:String(email||"").trim(),senha:String(senha||"")});
+      const u=(resp&&resp.data&&typeof resp.data==="object")?resp.data:resp;
+      const nivel=Number(u&&u.nivel)||0;
+      if(nivel===1||nivel===2){
+        salvarAcesso(nivel,(u&&u.nome)||email);esconderPortao();
+        setStatus("Acesso liberado. Bem-vindo, "+((u&&u.nome)||email)+"!","ok");
         await iniciarPainel();return acessoAtual();
       }
-      portaoMsg("acessoMsg",escapeHtml((data&&data.error)||MSG_BLOQUEIO_ACESSO)+' <a href="'+WHATS_FABIO+'" target="_blank" rel="noopener">abrir whatsapp</a>',(data&&data.bloqueado)?"bloqueio":"erro",true);
+      portaoMsg("acessoMsg",escapeHtml(MSG_BLOQUEIO_ACESSO)+' <a href="'+WHATS_FABIO+'" target="_blank" rel="noopener">abrir whatsapp</a>',"bloqueio",true);
       return null;
-    }catch(err){portaoMsg("acessoMsg",escapeHtml((err&&err.message)||"Não consegui entrar. O servidor está rodando?"),"erro");return null}
+    }catch(err){
+      const msg=(err&&err.status===401)?"E-mail ou senha incorretos. Confira e tente de novo.":((err&&err.message)||"Não consegui entrar.");
+      portaoMsg("acessoMsg",escapeHtml(msg),"erro");return null;
+    }
   },
   cadastrarAcesso:async(dados)=>{
     const d=dados||{};mostrarPortao("cadastro");portaoMsg("acessoMsgCad","");
-    ["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach((id,i)=>{const e=$(id);if(e)e.value=[d.nome,d.celular,d.senha,d.confirmar][i]||""});
+    ["acCadNome","acCadCel","acCadSenha","acCadConf"].forEach((id,i)=>{const e=$(id);if(e)e.value=[d.nome,d.email,d.senha,d.confirmar][i]||""});
     const f=$("formAcessoCadastro");if(!f)return null;
     if(typeof f.requestSubmit==="function"){f.requestSubmit()}else if(f._ls&&f._ls.submit){await f._ls.submit({preventDefault(){}})}
     return null;
